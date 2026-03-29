@@ -1,1 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Territory War</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
 
+  body {
+    background: #e8e0d5;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    padding: 20px 0 40px;
+  }
+
+  .container {
+    width: 100%;
+    max-width: 420px;
+    padding: 0 16px;
+  }
+
+  header {
+    text-align: center;
+    margin-bottom: 18px;
+    margin-top: 10px;
+  }
+
+  header h1 {
+    font-size: 26px;
+    font-weight: 800;
+    color: #2d2414;
+    letter-spacing: 0.5px;
+  }
+
+  header p {
+    font-size: 13px;
+    color: #7a6e5f;
+    margin-top: 3px;
+    font-style: italic;
+  }
+
+  #board-wrapper {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    background: #f5f0e8;
+    border-radius: 14px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.10);
+    overflow: hidden;
+    position: relative;
+  }
+
+  #board {
+    display: grid;
+    width: 100%;
+    height: 100%;
+  }
+
+  .cell {
+    border: 0.5px solid rgba(0,0,0,0.07);
+    transition: background-color 0.12s ease;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .cell.head {
+    z-index: 2;
+  }
+
+  .bot-face {
+    width: 70%;
+    height: 70%;
+    border-radius: 30%;
+    background: rgba(255,255,255,0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    flex-direction: row;
+    pointer-events: none;
+  }
+
+  .eye {
+    width: 22%;
+    height: 22%;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.9);
+  }
+
+  .controls {
+    text-align: center;
+    margin: 14px 0 10px;
+  }
+
+  #restart-btn {
+    background: #2d2414;
+    color: #f5f0e8;
+    border: none;
+    border-radius: 22px;
+    padding: 9px 30px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    letter-spacing: 0.4px;
+    transition: background 0.2s;
+  }
+
+  #restart-btn:hover {
+    background: #4a3a22;
+  }
+
+  .cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 6px;
+  }
+
+  .card {
+    background: #faf6ef;
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.07);
+  }
+
+  .card-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .card-icon .eye {
+    width: 9px;
+    height: 9px;
+    background: rgba(255,255,255,0.9);
+    border-radius: 50%;
+  }
+
+  .card-info {
+    flex: 1;
+  }
+
+  .card-name {
+    font-size: 14px;
+    font-weight: 700;
+    color: #2d2414;
+    line-height: 1.2;
+  }
+
+  .card-desc {
+    font-size: 12px;
+    color: #9a8e7f;
+    margin-top: 2px;
+  }
+
+  .card-pct {
+    font-size: 16px;
+    font-weight: 800;
+    color: #2d2414;
+    min-width: 46px;
+    text-align: right;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Territory War</h1>
+    <p>4 strategies fight for space</p>
+  </header>
+
+  <div id="board-wrapper">
+    <div id="board"></div>
+  </div>
+
+  <div class="controls">
+    <button id="restart-btn">↺ Restart</button>
+  </div>
+
+  <div class="cards" id="cards"></div>
+</div>
+
+<script>
+const GRID = 30;
+const STEP_MS = 40;
+
+const PLAYERS = [
+  { id: 0, name: 'Greedy',  desc: 'Nearest empty cell',    color: '#e07820', textColor: '#e07820' },
+  { id: 1, name: 'Random',  desc: 'Random walk',           color: '#8b45c8', textColor: '#8b45c8' },
+  { id: 2, name: 'Hunter',  desc: 'Chase nearest enemy',   color: '#3a9e4a', textColor: '#3a9e4a' },
+  { id: 3, name: 'Spiral',  desc: 'Clockwise wall-hugger', color: '#333333', textColor: '#333333' },
+];
+
+// Start positions near corners (offset from edge a little)
+const START_OFFSETS = [
+  [2, 2],             // Greedy: top-left
+  [2, GRID - 3],      // Random: top-right
+  [GRID - 3, 2],      // Hunter: bottom-left
+  [GRID - 3, GRID - 3], // Spiral: bottom-right
+];
+
+// CW directions: right, down, left, up
+const CW = [[0,1],[1,0],[0,-1],[-1,0]];
+
+let grid, heads, spiralDirs, stepTimer;
+
+function initGame() {
+  clearInterval(stepTimer);
+  grid = Array.from({ length: GRID }, () => new Array(GRID).fill(-1));
+  heads = PLAYERS.map((p, i) => {
+    const [r, c] = START_OFFSETS[i];
+    grid[r][c] = p.id;
+    return { r, c };
+  });
+
+  // Spiral direction index per player
+  spiralDirs = PLAYERS.map(() => 0);
+
+  renderBoard();
+  renderCards();
+
+  stepTimer = setInterval(() => {
+    step();
+    renderBoard();
+    renderCards();
+  }, STEP_MS);
+}
+
+function isEmpty(r, c) {
+  return r >= 0 && r < GRID && c >= 0 && c < GRID && grid[r][c] === -1;
+}
+
+function neighbors(r, c) {
+  return [[r-1,c],[r+1,c],[r,c-1],[r,c+1]].filter(([nr,nc]) => nr >= 0 && nr < GRID && nc >= 0 && nc < GRID);
+}
+
+function emptyNeighbors(r, c) {
+  return neighbors(r, c).filter(([nr, nc]) => isEmpty(nr, nc));
+}
+
+// BFS to find nearest empty cell from (r,c)
+function bfsNearest(r, c, condition) {
+  const visited = new Set();
+  const queue = [[r, c, null]];
+  visited.add(r * GRID + c);
+  while (queue.length) {
+    const [cr, cc, firstStep] = queue.shift();
+    const ns = neighbors(cr, cc);
+    for (const [nr, nc] of ns) {
+      const key = nr * GRID + nc;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      const step = firstStep ?? [nr, nc];
+      if (condition(nr, nc)) return step;
+      queue.push([nr, nc, step]);
+    }
+  }
+  return null;
+}
+
+function step() {
+  const moves = [];
+
+  for (const p of PLAYERS) {
+    const { r, c } = heads[p.id];
+    let move = null;
+
+    if (p.id === 0) {
+      // Greedy: BFS to nearest empty
+      const empties = emptyNeighbors(r, c);
+      if (empties.length > 0) {
+        // pick direct empty neighbor closest to mass of empty cells (simple: just pick first)
+        // Actually greedy = nearest empty cell overall (may not be adjacent)
+        // We try adjacent first, else BFS step toward nearest
+        move = empties[0];
+        // prefer the direction that minimizes distance to nearest empty overall
+        // for simplicity: among adjacent empty, pick the one with most empty neighbors
+        let best = -1;
+        for (const [nr, nc] of empties) {
+          const score = emptyNeighbors(nr, nc).length;
+          if (score > best) { best = score; move = [nr, nc]; }
+        }
+      } else {
+        // no adjacent empty — walk toward nearest empty via BFS
+        const target = bfsNearest(r, c, (nr, nc) => isEmpty(nr, nc));
+        if (target) move = target;
+      }
+    } else if (p.id === 1) {
+      // Random: random valid empty neighbor
+      const empties = emptyNeighbors(r, c);
+      if (empties.length > 0) {
+        move = empties[Math.floor(Math.random() * empties.length)];
+      } else {
+        const target = bfsNearest(r, c, (nr, nc) => isEmpty(nr, nc));
+        if (target) move = target;
+      }
+    } else if (p.id === 2) {
+      // Hunter: move toward nearest enemy frontier cell (cell owned by another player with empty neighbor)
+      const empties = emptyNeighbors(r, c);
+      if (empties.length > 0) {
+        // BFS step toward nearest enemy-adjacent empty cell
+        const target = bfsNearest(r, c, (nr, nc) => {
+          if (!isEmpty(nr, nc)) return false;
+          // check if this empty cell is adjacent to enemy
+          return neighbors(nr, nc).some(([er, ec]) => grid[er][ec] !== -1 && grid[er][ec] !== p.id);
+        });
+        if (target) {
+          move = target;
+        } else {
+          move = empties[Math.floor(Math.random() * empties.length)];
+        }
+      } else {
+        const target = bfsNearest(r, c, (nr, nc) => isEmpty(nr, nc));
+        if (target) move = target;
+      }
+    } else if (p.id === 3) {
+      // Spiral: clockwise wall-hugging
+      const empties = emptyNeighbors(r, c);
+      if (empties.length > 0) {
+        // Try to turn right relative to current dir, else go straight, else left, else back
+        const di = spiralDirs[p.id];
+        // Priority: right turn, straight, left turn, reverse
+        const tryOrder = [(di + 1) % 4, di, (di + 3) % 4, (di + 2) % 4];
+        for (const d of tryOrder) {
+          const nr = r + CW[d][0];
+          const nc = c + CW[d][1];
+          if (isEmpty(nr, nc)) {
+            spiralDirs[p.id] = d;
+            move = [nr, nc];
+            break;
+          }
+        }
+        if (!move) move = empties[0];
+      } else {
+        const target = bfsNearest(r, c, (nr, nc) => isEmpty(nr, nc));
+        if (target) move = target;
+      }
+    }
+
+    moves.push(move);
+  }
+
+  // Apply all moves simultaneously
+  for (const p of PLAYERS) {
+    const move = moves[p.id];
+    if (move) {
+      const [nr, nc] = move;
+      grid[nr][nc] = p.id;
+      heads[p.id] = { r: nr, c: nc };
+    }
+  }
+}
+
+function countCells() {
+  const counts = new Array(PLAYERS.length).fill(0);
+  let total = 0;
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      if (grid[r][c] !== -1) { counts[grid[r][c]]++; total++; }
+    }
+  }
+  return { counts, total };
+}
+
+// ---- Rendering ----
+let boardEl, cells;
+
+function renderBoard() {
+  if (!boardEl) return;
+  const headSet = new Set(PLAYERS.map(p => heads[p.id].r * GRID + heads[p.id].c));
+
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      const idx = r * GRID + c;
+      const cell = cells[idx];
+      const owner = grid[r][c];
+      const isHead = headSet.has(idx);
+
+      if (owner === -1) {
+        cell.style.backgroundColor = '';
+        cell.classList.remove('head');
+        cell.innerHTML = '';
+      } else {
+        const color = PLAYERS[owner].color;
+        cell.style.backgroundColor = color;
+        if (isHead) {
+          cell.classList.add('head');
+          cell.innerHTML = `<div class="bot-face"><div class="eye"></div><div class="eye"></div></div>`;
+        } else {
+          cell.classList.remove('head');
+          cell.innerHTML = '';
+        }
+      }
+    }
+  }
+}
+
+function renderCards() {
+  const { counts, total } = countCells();
+  const cardsEl = document.getElementById('cards');
+  cardsEl.innerHTML = '';
+  for (const p of PLAYERS) {
+    const pct = total > 0 ? Math.round((counts[p.id] / (GRID * GRID)) * 100) : 0;
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <div class="card-icon" style="background:${p.color}">
+        <div class="eye"></div><div class="eye"></div>
+      </div>
+      <div class="card-info">
+        <div class="card-name">${p.name}</div>
+        <div class="card-desc">${p.desc}</div>
+      </div>
+      <div class="card-pct" style="color:${p.color}">${pct}%</div>
+    `;
+    cardsEl.appendChild(card);
+  }
+}
+
+function setupBoard() {
+  boardEl = document.getElementById('board');
+  boardEl.style.gridTemplateColumns = `repeat(${GRID}, 1fr)`;
+  boardEl.style.gridTemplateRows = `repeat(${GRID}, 1fr)`;
+  boardEl.innerHTML = '';
+  cells = [];
+  for (let i = 0; i < GRID * GRID; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    boardEl.appendChild(cell);
+    cells.push(cell);
+  }
+}
+
+document.getElementById('restart-btn').addEventListener('click', () => {
+  setupBoard();
+  initGame();
+});
+
+// Start
+setupBoard();
+initGame();
+</script>
+</body>
+</html>
